@@ -24,32 +24,3 @@ await bundle({
   banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
   logLevel: "silent",
 });
-
-if (tests) {
-  // The app's Hub code with the phone's parts replaced, for end-to-end tests.
-  const stub = (name) => join(root, "test", "stubs", `${name}.ts`);
-  const app = join(root, "..", "artifacts", "ignis-app");
-  const replaced = {
-    "react-native": "react-native", "@react-native-async-storage/async-storage": "async-storage",
-    "@/lib/secureStorage": "secure-storage", "expo-secure-store": "expo-secure-store", "expo-crypto": "expo-crypto",
-    "expo/fetch": "expo-fetch", "@/lib/apiClientConfig": "api-config", "@/lib/exportManifest": "export-manifest",
-    "expo-file-system/legacy": "file-system", "expo-file-system": "file-system",
-  };
-  await bundle({
-    entryPoints: [join(root, "test", "app", "device.ts")], outfile: join(root, "dist", "test", "app-device.mjs"),
-    bundle: true, platform: "node", format: "esm", target: "node22", logLevel: "silent",
-    // The phone app is not installed where only the Hub is tested.
-    nodePaths: [join(root, "node_modules")],
-    banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
-    plugins: [{
-      name: "app-on-node",
-      setup(build) {
-        build.onResolve({ filter: /^(react-native|@react-native-async-storage\/async-storage|expo|expo-|@\/)/ }, (args) => {
-          if (replaced[args.path]) return { path: stub(replaced[args.path]) };
-          if (args.path.startsWith("@/")) return { path: join(app, `${args.path.slice(2)}.ts`) };
-          return undefined;
-        });
-      },
-    }],
-  });
-}

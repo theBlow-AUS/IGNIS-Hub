@@ -73,4 +73,4 @@ connection held to 40 MB a second that keeps dropping.
 | Memory, after the run | 447 MB |
 
 Repeat it on the Mac and replace these figures:
-`IGNIS_HUB_SOAK=1 pnpm --filter @workspace/ignis-hub test`
+`IGNIS_HUB_SOAK=1 pnpm test`

@@ -1,7 +1,7 @@
 /** Tables only the Hub needs. Case data itself uses the shared schema in lib/db. */
 import { bigint, pgTable, serial, text, unique } from "drizzle-orm/pg-core";
 
-export * from "../../lib/db/src/schema/collaboration";
+export * from "../lib/db/src/schema/collaboration";
 
 export const hubDevicesTable = pgTable("hub_devices", {
   deviceId: text("device_id").primaryKey(),

@@ -1,0 +1,10 @@
+packages:
+  - lib/*
+
+autoInstallPeers: false
+
+catalog:
+  '@types/node': ^25.3.5
+  drizzle-orm: ^0.45.2
+
+minimumReleaseAge: 1440

@@ -1,0 +1,10 @@
+# Never commit a Hub data folder.
+data/
+IgnisHubData/
+hub.key
+hub.lock
+dist/
+node_modules/
+*.tsbuildinfo
+.env
+.env.*

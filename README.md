@@ -7,12 +7,12 @@ share a case, including photos, without any Ignis-hosted server.
 
 ## Start
 
-Needs [Node.js](https://nodejs.org) 22.13 or newer and pnpm 10, then from the
-top folder of this repository:
+Needs [Node.js](https://nodejs.org) 22.13 or newer and pnpm 10
+(`npm install -g pnpm@10`). Download this repository, then from its top folder:
 
 ```sh
-pnpm install --filter "@workspace/ignis-hub..." --filter workspace
-pnpm --filter @workspace/ignis-hub start
+pnpm install
+pnpm start
 ```
 
 The first run asks for a data folder (default `IgnisHubData` in your home
@@ -87,17 +87,14 @@ documents stay on the device that captured them).
 ## Development
 
 ```sh
-pnpm --filter @workspace/ignis-hub run typecheck
-pnpm --filter @workspace/ignis-hub test
-IGNIS_HUB_SOAK=1 pnpm --filter @workspace/ignis-hub test   # adds the 200-photo run
+pnpm run typecheck
+pnpm test
+IGNIS_HUB_SOAK=1 pnpm test   # adds the 200-photo run
 ```
 
-Rules shared with the hosted server are in `lib/sync-core`; the protocol and
-device client shared with the app are in `lib/hub-core`; the app's side is in
-`artifacts/ignis-app/lib/hub`. Database migrations in `migrations/` are generated
-from `src/schema.ts`:
-
-```sh
-pnpm --filter @workspace/db exec drizzle-kit generate --dialect postgresql \
-  --schema ../../IGNIS-Hub/src/schema.ts --out ../../IGNIS-Hub/migrations
-```
+`lib/` holds the rules and protocol shared with the Ignis SE app: `hub-core`
+(sealed messages and device client), `sync-core` (when a change is accepted) and
+`scene-core` and `toolbox-core` (what a valid case looks like). They must match the
+app's copies. This repository is a copy taken from the Ignis SE project, where
+the tests that run the app's own code against the Hub and the tool that generates
+`migrations/` are kept.
