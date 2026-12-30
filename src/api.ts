@@ -115,9 +115,10 @@ export function createApi(store: HubStore, photos: PhotoStore) {
     const deviceId = deviceIdFor(deviceKey);
     return db.transaction(async (tx) => {
       const [existing] = await tx.select().from(hubDevicesTable).where(eq(hubDevicesTable.deviceId, deviceId));
-      if (existing?.status === "removed") return refused(403, "DEVICE_REMOVED", "This device was removed from the Hub.");
       const digest = sha256Hex(text(input.setupCode, 200));
       const [code] = await tx.select().from(hubSetupCodesTable).where(eq(hubSetupCodesTable.digest, digest)).for("update");
+      // A code used before the device was removed does not bring it back.
+      if (code?.usedBy === deviceId && existing?.status === "removed") return refused(403, "DEVICE_REMOVED", "This device was removed from the Hub.");
       // A repeat from the same device means its first reply was lost.
       if (code?.usedBy === deviceId && existing) return reply(200, { deviceId, status: existing.status });
       if (!code || code.usedBy || code.expiresAt <= Date.now()) {
@@ -129,6 +130,11 @@ export function createApi(store: HubStore, photos: PhotoStore) {
           deviceId, publicKey: toBase64Url(deviceKey), name, badgeId, deviceName, status: "pending",
           createdAt: Date.now(), lastSeenAt: Date.now(),
         });
+      }
+      // A removed device may ask again with a new code, and waits for approval like any other.
+      if (existing?.status === "removed") {
+        await tx.update(hubDevicesTable).set({ status: "pending" }).where(eq(hubDevicesTable.deviceId, deviceId));
+        return reply(200, { deviceId, status: "pending" });
       }
       return reply(200, { deviceId, status: existing?.status ?? "pending" });
     });

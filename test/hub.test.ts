@@ -312,6 +312,35 @@ describe("refused", () => {
     await assert.rejects(pull(extra, case_.id), { code: "DEVICE_REMOVED" });
   });
 
+  test("a removed device can be allowed again, or ask again with a new code", async () => {
+    const page = async () => (await admin(hub.adminPort, "/")).body;
+    const case_ = { id: `again-${Date.now()}`, scene: emptyScene(), mediaItems: [], photoLog: [] };
+    const owner = await connect(hub, "Owner", "again-1");
+    await publish(owner, case_);
+    const remove = () => admin(hub.adminPort, "/remove", { form: { device: owner.id } });
+    const status = async () => (await owner.client.json<{ status: string }>("GET", "/me")).status;
+
+    // Remove asks first, and asking changes nothing.
+    assert.match((await admin(hub.adminPort, "/remove-ask", { form: { device: owner.id } })).body, /Remove this device\?/);
+    assert.equal(await status(), "approved");
+    await remove();
+    await assert.rejects(pull(owner, case_.id), { code: "DEVICE_REMOVED" });
+    assert.match(await page(), /Allow again/);
+
+    await admin(hub.adminPort, "/allow", { form: { device: owner.id } });
+    assert.equal((await pull(owner, case_.id)).caseSnapshot.id, case_.id);
+
+    // The code it first used does not bring it back; a new one does, once approved.
+    await remove();
+    await assert.rejects(owner.enrol(), { code: "DEVICE_REMOVED" });
+    const { c: setupCode } = atLoopback(await setupLink(hub), hub.port);
+    await owner.client.json("POST", "/enrol", { setupCode, name: owner.name, badge: owner.badge, deviceName: "Again" });
+    assert.equal(await status(), "pending");
+    await assert.rejects(pull(owner, case_.id), { code: "DEVICE_PENDING" });
+    await admin(hub.adminPort, "/approve", { form: { device: owner.id } });
+    assert.equal((await pull(owner, case_.id)).caseSnapshot.id, case_.id);
+  });
+
   test("the admin page from another computer", async () => {
     assert.equal((await admin(hub.adminPort, "/")).status, 200);
     assert.equal((await admin(hub.adminPort, "/", { password: null })).status, 401);

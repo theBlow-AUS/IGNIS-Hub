@@ -64,8 +64,8 @@ export function createAdmin(store: HubStore, photos: PhotoStore, options: { admi
 <h2>Devices</h2><table><tr><th>Name (as typed, not verified)</th><th>Badge</th><th>Device</th><th>Status</th><th>Last seen</th><th></th></tr>
 ${devices.map((d) => `<tr><td>${escape(d.name)}</td><td>${escape(d.badgeId)}</td><td>${escape(d.deviceName)}<br><small>${escape(d.deviceId)}</small></td><td>${escape(d.status)}</td><td>${escape(new Date(d.lastSeenAt).toLocaleString())}</td><td>${
   d.status === "pending" ? button("/approve", "Approve", { device: d.deviceId }) : ""}${
-  d.status !== "removed" ? button("/remove", "Remove", { device: d.deviceId }) : ""}</td></tr>`).join("") || "<tr><td colspan=6>No devices yet.</td></tr>"}</table>
-<p>Removing a device stops all further access straight away. Copies already on that device stay there.</p>
+  d.status !== "removed" ? button("/remove-ask", "Remove", { device: d.deviceId }) : button("/allow", "Allow again", { device: d.deviceId })}</td></tr>`).join("") || "<tr><td colspan=6>No devices yet.</td></tr>"}</table>
+<p>Removing a device stops all further access straight away. Copies already on that device stay there. &ldquo;Allow again&rdquo; brings a removed device back with the cases it had, unless a lead has since removed it from one.</p>
 <h2>Cases</h2><table><tr><th>Case</th><th>Lead</th><th>Changes</th><th>Photos held</th></tr>${cases.map((c) => {
   const snapshot = c.caseSnapshot as Record<string, unknown>;
   return `<tr><td><a href="/case?id=${encodeURIComponent(c.caseId)}">${escape(snapshot.incidentName || snapshot.title || c.caseId)}</a></td><td>${escape(c.leadName)}</td><td>${c.version}</td><td>${files.filter((f) => f.caseId === c.caseId).length}</td></tr>`;
@@ -119,7 +119,13 @@ ${devices.map((d) => `<tr><td>${escape(d.name)}</td><td>${escape(d.badgeId)}</td
     const device = form.get("device") ?? "";
     if (url.pathname === "/setup-code") await newSetupLink();
     else if (url.pathname === "/approve") await setDevice(device, "approved");
+    else if (url.pathname === "/remove-ask") {
+      const [found] = await store.db.select().from(hubDevicesTable).where(eq(hubDevicesTable.deviceId, device));
+      return found ? send(200, page("Remove this device?", `<p><strong>${escape(found.name)}</strong>, badge ${escape(found.badgeId)}, ${escape(found.deviceName)}<br><small>${escape(found.deviceId)}</small></p>
+<p>It will stop syncing straight away. You can allow it again later.</p>${button("/remove", "Yes, remove it", { device })} <a href="/">Cancel</a>`)) : send(404, "Not found");
+    }
     else if (url.pathname === "/remove") await setDevice(device, "removed");
+    else if (url.pathname === "/allow") await setDevice(device, "approved", true);
     else if (url.pathname === "/check") await check();
     else if (url.pathname === "/tailscale") {
       const value = (form.get("url") ?? "").trim().replace(/\/+$/, "");
@@ -131,9 +137,10 @@ ${devices.map((d) => `<tr><td>${escape(d.name)}</td><td>${escape(d.badgeId)}</td
     return send(303, "", { location: "/" });
   }
 
-  async function setDevice(deviceId: string, status: "approved" | "removed") {
+  /** Only "Allow again" brings back a removed device, never a stale Approve button. */
+  async function setDevice(deviceId: string, status: "approved" | "removed", again = false) {
     const [found] = await store.db.select().from(hubDevicesTable).where(eq(hubDevicesTable.deviceId, deviceId));
-    if (!found || found.status === "removed") return;
+    if (!found || (found.status === "removed") !== again) return;
     await store.db.update(hubDevicesTable).set({ status }).where(eq(hubDevicesTable.deviceId, deviceId));
   }
 

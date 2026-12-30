@@ -71,6 +71,8 @@ asks for a new password at the next start and keeps the key and data.
   requests. It can show a case but cannot change one.
 * Names and badge numbers are as typed. They are not verified.
 * Removing a device stops further access at once. Copies already on it stay there.
+  "Allow again" on the admin page restores it, with the cases it had. It can also
+  scan a new QR code, and then waits for approval.
 * The Hub does not log case content, names, addresses, codes or keys.
 
 ## Settings for testing
