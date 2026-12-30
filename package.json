@@ -1,0 +1,29 @@
+{
+  "name": "@workspace/ignis-hub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/build.mjs && node dist/src/main.mjs",
+    "test": "node scripts/build.mjs --tests && node --test --test-concurrency=1 \"dist/test/*.test.mjs\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.4",
+    "@workspace/db": "workspace:*",
+    "@workspace/hub-core": "workspace:*",
+    "@workspace/scene-core": "workspace:*",
+    "@workspace/sync-core": "workspace:*",
+    "drizzle-orm": "catalog:",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/qrcode": "^1.5.6",
+    "esbuild-wasm": "0.28.1"
+  }
+}
