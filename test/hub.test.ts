@@ -274,7 +274,7 @@ describe("refused", () => {
 
     const { case_, share } = await sharedCase();
     await admin(hub.adminPort, "/approve", { form: { device: first.id } });
-    await assert.rejects(join_(first, share.shareToken), { code: "CODE_INVALID" });
+    await assert.rejects(join_(first, share.shareToken), { code: "CODE_USED" });
     await assert.rejects(pull(first, case_.id), { status: 403 });
     await assert.rejects(first.client.json("GET", `/api/cases/${case_.id}/members`), { status: 403 });
   });
@@ -313,7 +313,7 @@ describe("refused", () => {
   });
 
   test("a removed device can be allowed again, or ask again with a new code", async () => {
-    const page = async () => (await admin(hub.adminPort, "/")).body;
+    const page = async () => (await admin(hub.adminPort, "/devices")).body;
     const case_ = { id: `again-${Date.now()}`, scene: emptyScene(), mediaItems: [], photoLog: [] };
     const owner = await connect(hub, "Owner", "again-1");
     await publish(owner, case_);
@@ -369,8 +369,8 @@ test("expired setup and join codes", async () => {
     await other.enrol();
     await sql("update hub_devices set status = 'approved'");
     const share = await publish(who, madeUpCase(who));
-    await sql("update shared_cases set created_at = 1");
-    await assert.rejects(join_(other, share.shareToken), { code: "CODE_INVALID" });
+    await sql("update hub_join_codes set expires_at = 1");
+    await assert.rejects(join_(other, share.shareToken), { code: "CODE_EXPIRED" });
   } finally {
     await local.close();
   }

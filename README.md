@@ -15,11 +15,39 @@ pnpm install
 pnpm start
 ```
 
-The first run asks for a data folder (default `IgnisHubData` in your home
-folder) and an administrator password. It then prints the admin page address,
-`http://127.0.0.1:8788` (user name `admin`). Stop it with Ctrl+C.
+To update: stop the Hub with Ctrl+C, run `git pull --ff-only` (or download again),
+then the same two commands. Your data is in its own folder and is kept.
 
-Steps for the iPad and phone proof, including Tailscale: [docs/proof.md](docs/proof.md).
+The first run prints a short message and opens a setup wizard in your browser. If
+no browser opens, copy the printed address. It holds a one-time token, works only
+on this computer and in one browser; restart the Hub for a new one. On a computer
+with no browser, forward the port first (`ssh -L 8788:127.0.0.1:8788 you@hub`)
+and open the printed address on your own computer.
+
+The wizard asks for the data folder (default `IgnisHubData` in your home folder),
+the organisation's name and logo, and an administrator name and password. Then it
+helps you choose how devices connect (same Wi-Fi, Tailscale, Cloudflare, an
+agency VPN or NetBird), keep the computer running, and connect the first device.
+It can be left and resumed, and run again from **Settings**. Devices cannot
+connect until there is a password. Stop the Hub with Ctrl+C.
+
+The admin page is at `http://127.0.0.1:8788`; only the password is checked when
+you sign in. Steps for the iPad and phone proof: [docs/proof.md](docs/proof.md).
+
+## Invites
+
+* **One device:** a QR code that works once, for 10 minutes. Approve the device.
+* **Team invite:** one QR code for many devices, lasting 6 hours to 21 days,
+  with an optional limit. It can approve devices automatically (anyone holding it then
+  gets in). The sheet is shown once: print it or save the link. Cancel stops new
+  devices only.
+* **Join codes** (made by a case's lead) ask for one case. A one-person code is
+  used once. A group code admits several people, each approved by the lead unless
+  the administrator has turned that off. The administrator can turn group codes
+  off and limit how long they last.
+
+A device can belong to several organisations, each with its own name and badge
+number there. A case belongs to one of them and is never sent to another.
 
 ## Systems
 
@@ -37,12 +65,13 @@ Allow about 1 GB of free memory: see the measured figures in the proof notes.
 | `database/` | Cases, members, devices |
 | `photos/`, `incoming/` | Verified photos, and pieces still arriving |
 | `hub.key` | The Hub's private key. Anyone holding it can pose as this Hub |
-| `settings.json` | Name, Funnel address, password hash (scrypt) |
+| `settings.json` | Name, internet address, setup progress, password hash (scrypt) |
+| `logo` | The organisation’s logo |
 | `hub.lock` | Stops a second Hub opening the same folder |
 
 The folder is **not encrypted** by the Hub. Turn on FileVault or BitLocker. To
 back it up, stop the Hub and copy the whole folder. Deleting `settings.json`
-asks for a new password at the next start and keeps the key and data.
+runs the setup wizard again at the next start and keeps the key and data.
 
 ## Security
 
@@ -64,11 +93,17 @@ asks for a new password at the next start and keeps the key and data.
 * A send with no reply is repeated exactly, under the same operation ID, before
   anything newer is sent. The Hub keeps what it stored from each device's latest
   send, so the device can learn what became of it even after others have written.
-* A device needs a one-time setup code (10 minutes), approval on the admin page,
-  and then the lead's approval for each case. Join codes work once, within 72
-  hours.
+* A device needs an invite, approval on the admin page (unless the team invite
+  approves automatically), and then the lead's approval for each case (unless
+  the administrator has turned that off for group codes).
 * The admin page listens on this computer only and also refuses forwarded
   requests. It can show a case but cannot change one.
+* The only programs the Hub runs are listed in `src/providers.ts`, each with
+  fixed arguments, without a shell and only when an administrator presses a
+  button (plus opening your browser on first start). It will not share the admin
+  page's port, and warns if Tailscale is sharing it.
+* Every Hub uses one key per device to recognise it, so two organisations that
+  compared their device lists could tell they have the same device.
 * Names and badge numbers are as typed. They are not verified.
 * Removing a device stops further access at once. Copies already on it stay there.
   "Allow again" on the admin page restores it, with the cases it had. It can also
@@ -77,13 +112,14 @@ asks for a new password at the next start and keeps the key and data.
 
 ## Settings for testing
 
-`IGNIS_HUB_DATA`, `IGNIS_HUB_PASSWORD`, `IGNIS_HUB_PORT` (8787),
-`IGNIS_HUB_ADMIN_PORT` (8788).
+`IGNIS_HUB_DATA`, `IGNIS_HUB_PASSWORD` (starts with no wizard),
+`IGNIS_HUB_PORT` (8787), `IGNIS_HUB_ADMIN_PORT` (8788), `IGNIS_HUB_NO_BROWSER`,
+`IGNIS_HUB_NO_COMMANDS` (the buttons run no program).
 
 ## Not yet
 
-Lead handover, group codes, guest organisations, automatic deletion, installers,
-guided Tailscale setup, and files other than photos (video, audio and PDF
+Lead handover, guest organisations, automatic deletion, installers, starting by
+itself after a restart, password reset, and files other than photos (video, audio and PDF
 documents stay on the device that captured them).
 
 ## Development
@@ -93,6 +129,9 @@ pnpm run typecheck
 pnpm test
 IGNIS_HUB_SOAK=1 pnpm test   # adds the 200-photo run
 ```
+
+The browser test uses an installed Chromium or Chrome (set `CHROMIUM` to its
+path), and is skipped if there is none. Provider programs are stand-ins.
 
 `lib/` holds the rules and protocol shared with the Ignis SE app: `hub-core`
 (sealed messages and device client), `sync-core` (when a change is accepted) and

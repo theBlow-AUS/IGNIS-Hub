@@ -5,18 +5,22 @@
  */
 import { and, desc, eq, sql } from "drizzle-orm";
 import {
-  CHUNK_BYTES, deviceIdFor, isPhotoRef, JOIN_CODE_TTL_MS, MAX_PHOTO_BYTES, namedSha256, toBase64Url, type PhotoFile,
+  CHUNK_BYTES, DEFAULT_CODE_HOURS, deviceIdFor, isPhotoRef, MAX_PHOTO_BYTES, namedSha256, toBase64Url, type PhotoFile,
 } from "@workspace/hub-core";
 import {
   admitCaseWrite, admitNewScene, admitWeatherTimeBasis, decideOperation, digestShareToken, generateShareToken,
-  isShareCredentialActive, OPERATION_ID_PATTERN, preserveServerDocuments, resolveCollaboratorRole,
+  OPERATION_ID_PATTERN, preserveServerDocuments, resolveCollaboratorRole,
   sanitizeServerOwnedSnapshotFields, stableJson,
 } from "@workspace/sync-core";
+import {
+  cancelCaseCode, hasUsed, inviteProblem, isAdminApproved, isLifetime, joinProblem, listCaseCodes, policyOf, recordUse,
+} from "./codes";
 import { sha256Hex, type PhotoStore } from "./files";
+import { readLogo } from "./organisation";
 import type { HubStore } from "./store";
 import {
   caseActivityLogTable, caseVersionsTable, hubDevicesTable, hubMembersTable, hubPhotosTable,
-  hubSetupCodesTable, sharedCasesTable, syncOperationsTable,
+  hubJoinCodesTable, hubSetupCodesTable, sharedCasesTable, syncOperationsTable,
 } from "./schema";
 
 export type HubRequest = { method: string; path: string; headers: Record<string, string>; body: Uint8Array };
@@ -116,27 +120,45 @@ export function createApi(store: HubStore, photos: PhotoStore) {
     return db.transaction(async (tx) => {
       const [existing] = await tx.select().from(hubDevicesTable).where(eq(hubDevicesTable.deviceId, deviceId));
       const digest = sha256Hex(text(input.setupCode, 200));
+      // Locked, so two devices cannot both take the last place on an invite.
       const [code] = await tx.select().from(hubSetupCodesTable).where(eq(hubSetupCodesTable.digest, digest)).for("update");
-      // A code used before the device was removed does not bring it back.
-      if (code?.usedBy === deviceId && existing?.status === "removed") return refused(403, "DEVICE_REMOVED", "This device was removed from the Hub.");
+      if (!code) return refused(403, "CODE_INVALID", "This setup code is not valid. Show a new QR code on the Hub.");
+      const used = code.usedBy === deviceId || await hasUsed(tx, digest, deviceId);
+      /** With the name and badge the Hub holds, which entry ownership is decided by. */
+      const answer = (status: string) => reply(200, { deviceId, status, name: existing?.name ?? name, badgeId: existing?.badgeId ?? badgeId });
       // A repeat from the same device means its first reply was lost.
-      if (code?.usedBy === deviceId && existing) return reply(200, { deviceId, status: existing.status });
-      if (!code || code.usedBy || code.expiresAt <= Date.now()) {
-        return refused(403, "CODE_INVALID", "The setup code has expired or was already used. Show a new QR code on the Hub.");
+      if (used && existing) {
+        // A code used before the device was removed does not bring it back.
+        return existing.status === "removed" ? refused(403, "DEVICE_REMOVED", "This device was removed from the Hub.")
+          : answer(existing.status);
       }
-      await tx.update(hubSetupCodesTable).set({ usedBy: deviceId }).where(eq(hubSetupCodesTable.digest, digest));
+      const problem = await inviteProblem(tx, code);
+      if (problem) return refused(403, problem.code, problem.error);
+      const automatic = code.kind === "team" && code.autoApprove && policyOf(store).leadApproval;
+      // A team invite does not spend a place on a device already connected.
+      if (code.kind === "team" && existing && existing.status !== "removed" && !(existing.status === "pending" && automatic)) {
+        return answer(existing.status);
+      }
+      if (code.kind === "one") await tx.update(hubSetupCodesTable).set({ usedBy: deviceId }).where(eq(hubSetupCodesTable.digest, digest));
+      await recordUse(tx, digest, deviceId);
+      const approval = automatic ? { status: "approved", approvedBy: "invite" } : { status: "pending", approvedBy: "admin" };
       if (!existing) {
         await tx.insert(hubDevicesTable).values({
-          deviceId, publicKey: toBase64Url(deviceKey), name, badgeId, deviceName, status: "pending",
+          deviceId, publicKey: toBase64Url(deviceKey), name, badgeId, deviceName, ...approval,
           createdAt: Date.now(), lastSeenAt: Date.now(),
         });
+        return answer(approval.status);
       }
-      // A removed device may ask again with a new code, and waits for approval like any other.
-      if (existing?.status === "removed") {
-        await tx.update(hubDevicesTable).set({ status: "pending" }).where(eq(hubDevicesTable.deviceId, deviceId));
-        return reply(200, { deviceId, status: "pending" });
+      // A removed device may ask again with a new code, and always waits for the administrator.
+      if (existing.status === "removed") {
+        await tx.update(hubDevicesTable).set({ status: "pending", approvedBy: "admin" }).where(eq(hubDevicesTable.deviceId, deviceId));
+        return answer("pending");
       }
-      return reply(200, { deviceId, status: existing?.status ?? "pending" });
+      if (existing.status === "pending" && automatic) {
+        await tx.update(hubDevicesTable).set(approval).where(eq(hubDevicesTable.deviceId, deviceId));
+        return answer("approved");
+      }
+      return answer(existing.status);
     });
   }
 
@@ -153,7 +175,15 @@ export function createApi(store: HubStore, photos: PhotoStore) {
     }
     const role = input.allowedRole === "view_only" ? "view_only" : input.allowedRole === "lead" ? null : "assisting";
     if (!role) return refused(400, "UNSUPPORTED", "Lead handover is not available through a Hub yet.");
-    const token = generateShareToken(), now = Date.now();
+    const kind = input.kind === "group" ? "group" : "one";
+    const hours = input.lifetimeHours ?? DEFAULT_CODE_HOURS;
+    if (!isLifetime(hours)) return refused(400, "INVALID", "Choose a lifetime from the list.");
+    if (kind === "group") {
+      const policy = policyOf(store);
+      if (!policy.groupCodes) return refused(403, "GROUP_CODES_OFF", "The Hub administrator has turned group codes off.");
+      if (hours > policy.maxGroupHours) return refused(400, "LIFETIME_TOO_LONG", "That is longer than the Hub administrator allows for a group code.");
+    }
+    const token = generateShareToken(), now = Date.now(), expiresAt = now + hours * 60 * 60 * 1000;
     return db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${caseId}, 1))`);
       let [authority] = await tx.select().from(caseVersionsTable).where(eq(caseVersionsTable.caseId, caseId)).for("update");
@@ -172,34 +202,47 @@ export function createApi(store: HubStore, photos: PhotoStore) {
         caseId, shareToken: digestShareToken(token), leadName: authority.leadName, leadBadgeId: authority.leadBadgeId,
         allowedRole: role, caseSnapshot: {}, version: 0, createdAt: now,
       });
+      await tx.insert(hubJoinCodesTable).values({ digest: digestShareToken(token), caseId, kind, expiresAt });
       return reply(200, {
-        shareToken: token, caseId, version: authority.version, allowedRole: role, expiresAt: now + JOIN_CODE_TTL_MS,
+        shareToken: token, caseId, version: authority.version, allowedRole: role, expiresAt, kind,
         // The stored case is returned only when this request's copy became it.
         created, ...(created ? { caseSnapshot: authority.caseSnapshot as Json } : {}),
       });
     });
   }
 
-  /** One code, one device. Nothing about the case is returned before the lead approves. */
+  /**
+   * Asks for a case with a code, and repeats until answered. Nothing about the
+   * case is returned before approval.
+   */
   async function join(device: Device, token: string, request: HubRequest): Promise<HubReply> {
     const digest = digestShareToken(token);
-    const unavailable = refused(404, "CODE_INVALID", "Share code unavailable. It may have expired or already been used.");
     return db.transaction(async (tx) => {
       const [code] = await tx.select().from(sharedCasesTable).where(eq(sharedCasesTable.shareToken, digest)).for("update");
-      if (!code) return unavailable;
-      const [member] = await tx.select().from(hubMembersTable).where(and(
+      if (!code) return refused(404, "CODE_INVALID", "This join code is not valid. Ask the lead for a new one.");
+      const [shape] = await tx.select().from(hubJoinCodesTable).where(eq(hubJoinCodesTable.digest, digest));
+      let [member] = await tx.select().from(hubMembersTable).where(and(
         eq(hubMembersTable.caseId, code.caseId), eq(hubMembersTable.deviceId, device.deviceId))).for("update");
       const mine = member?.codeDigest === digest || member?.role === "lead";
       if (!mine) {
-        if (!isShareCredentialActive(code.createdAt, code.revokedAt)) return unavailable;
+        const problem = joinProblem(store, code, shape);
+        if (problem) return refused(404, problem.code, problem.error);
         if (member?.status === "approved") return refused(409, "ALREADY_MEMBER", "This device already has the case.");
         const role = resolveCollaboratorRole(code.allowedRole, body(request).role === "view_only" ? "view_only" : "assisting");
-        const values = { role, status: "pending", codeDigest: digest, requestedAt: Date.now() };
+        // Without the lead, only a first request from a device an administrator
+        // approved: one approval always remains, and a removal is never undone.
+        const automatic = shape?.kind === "group" && !policyOf(store).leadApproval && !member
+          && await isAdminApproved(tx, device.deviceId)
+          && !(await members(tx, code.caseId)).some((r) => r.status === "approved" && r.badgeId === device.badgeId);
+        const values = { role, status: automatic ? "approved" : "pending", codeDigest: digest, requestedAt: Date.now() };
         if (member) await tx.update(hubMembersTable).set(values).where(eq(hubMembersTable.id, member.id));
         else await tx.insert(hubMembersTable).values({ caseId: code.caseId, deviceId: device.deviceId, ...values });
-        await tx.update(sharedCasesTable).set({ revokedAt: Date.now() }).where(eq(sharedCasesTable.id, code.id));
-        await log(tx, code.caseId, device, "join_requested");
-        return reply(202, { pending: true, leadName: code.leadName });
+        await recordUse(tx, digest, device.deviceId);
+        if (shape?.kind !== "group") await tx.update(sharedCasesTable).set({ revokedAt: Date.now() }).where(eq(sharedCasesTable.id, code.id));
+        await log(tx, code.caseId, device, automatic ? "joined_by_group_code" : "join_requested");
+        if (!automatic) return reply(202, { pending: true, leadName: code.leadName });
+        [member] = await tx.select().from(hubMembersTable).where(and(
+          eq(hubMembersTable.caseId, code.caseId), eq(hubMembersTable.deviceId, device.deviceId)));
       }
       if (member!.status === "pending") return reply(202, { pending: true, leadName: code.leadName });
       if (member!.status !== "approved") return refused(403, "JOIN_DECLINED", "The lead investigator did not approve this request.");
@@ -338,14 +381,21 @@ export function createApi(store: HubStore, photos: PhotoStore) {
     if (request.path === "/enrol" && request.method === "POST") {
       const [code] = await db.select().from(hubSetupCodesTable)
         .where(eq(hubSetupCodesTable.digest, sha256Hex(text(body(request).setupCode, 200))));
-      if (code && (code.usedBy === deviceId || (!code.usedBy && code.expiresAt > Date.now()))) return null;
+      if (code) {
+        if (code.usedBy === deviceId || await hasUsed(db, code.digest, deviceId)) return null;
+        const problem = await inviteProblem(db, code);
+        if (!problem) return null;
+        // Told why only because it holds the real code. Nothing is stored.
+        if (code.kind === "team") return refused(403, problem.code, problem.error);
+      }
       const now = Date.now();
       failedEnrolments = failedEnrolments.filter((at) => now - at < 60_000);
       if (failedEnrolments.length >= ENROL_FAILURES_PER_MINUTE) {
         return refused(429, "TOO_MANY_ATTEMPTS", "Too many wrong setup codes. Wait a minute and try again.");
       }
       failedEnrolments.push(now);
-      return refused(403, "CODE_INVALID", "The setup code has expired or was already used. Show a new QR code on the Hub.");
+      return code ? refused(403, "CODE_INVALID", (await inviteProblem(db, code))!.error)
+        : refused(403, "CODE_INVALID", "This setup code is not valid. Show a new QR code on the Hub.");
     }
     const [device] = await db.select().from(hubDevicesTable).where(eq(hubDevicesTable.deviceId, deviceId));
     if (!device || device.publicKey !== toBase64Url(deviceKey)) return refused(403, "DEVICE_UNKNOWN", "This device is not connected to the Hub.");
@@ -375,6 +425,15 @@ export function createApi(store: HubStore, photos: PhotoStore) {
 
     if (parts[0] !== "api") return refused(404, "NOT_FOUND", "Not available on this Hub.");
     if (path === "/api/collaboration/status") return reply(200, { available: true });
+    if (path === "/api/hub/organisation" && request.method === "GET") {
+      const logo = readLogo(store);
+      // The picture itself only when the device does not already hold it.
+      return reply(200, {
+        name: store.settings.name,
+        logo: logo ? { type: logo.type, sha256: logo.sha256, ...(query.get("logo") !== logo.sha256 && { data: logo.bytes.toString("base64") }) } : null,
+      });
+    }
+    if (path === "/api/hub/policy" && request.method === "GET") return reply(200, policyOf(store));
     if (parts[1] !== "cases") return refused(404, "NOT_FOUND", "Not available on this Hub.");
     const [, , first, second, third] = parts;
     if (first === "publish" && request.method === "POST") return publish(device, request);
@@ -409,6 +468,14 @@ export function createApi(store: HubStore, photos: PhotoStore) {
       if (second === "activity" && request.method === "GET") return reply(200, { entries: [] });
       if (second === "share-codes" && request.method === "GET") return reply(200, { codes: [] });
       if (member.role !== "lead") return refused(403, "account_not_approved", "Only the lead investigator can manage who has the case.");
+      if (second === "invite-codes" && !third && request.method === "GET") {
+        return reply(200, { codes: await listCaseCodes(store, tx, caseId) });
+      }
+      if (second === "invite-codes" && third && request.method === "POST" && body(request).decision === "cancel") {
+        if (!await cancelCaseCode(tx, caseId, third)) return refused(404, "NOT_FOUND", "That code is no longer there.");
+        await log(tx, caseId, device, "code_cancelled");
+        return reply(200, { state: "cancelled" });
+      }
       if (second === "members" && !third && request.method === "GET") {
         return reply(200, { members: rows.filter((r) => r.status === "pending" || r.status === "approved") });
       }

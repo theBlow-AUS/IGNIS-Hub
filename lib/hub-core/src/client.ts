@@ -31,6 +31,8 @@ export type HubClientOptions = {
   addresses: HubAddresses;
   fetch: HubFetch;
   onRoute?: (route: HubRoute | null) => void;
+  /** The words shown for a refusal, by its code. */
+  describe?: (code: string, error: string) => string;
   now?: () => number;
 };
 
@@ -152,10 +154,13 @@ export function createHubClient(options: HubClientOptions) {
 
   const readJson = <T>(result: HubResult): T => JSON.parse(new TextDecoder().decode(result.bytes)) as T;
 
+  const refusal = (status: number, code = "", error = "") =>
+    new HubRequestError(status, code, options.describe?.(code, error) ?? error);
+
   async function json<T>(method: string, path: string, value?: unknown): Promise<T> {
     const result = await send(method, path, value === undefined ? undefined : new TextEncoder().encode(JSON.stringify(value)));
     const data = readJson<T & { code?: string; error?: string }>(result);
-    if (result.status >= 400) throw new HubRequestError(result.status, data.code ?? "", data.error ?? "The Hub refused this request.");
+    if (result.status >= 400) throw refusal(result.status, data.code, data.error ?? "The Hub refused this request.");
     return data;
   }
 
@@ -193,7 +198,7 @@ export function createHubClient(options: HubClientOptions) {
         if (data.code === "PHOTO_DAMAGED" && restarts++ < 2) { offset = 0; continue; }
         // Left unsent: the case changed, or the file does not match its name.
         if (data.code === "CASE_FIRST" || data.code === "PHOTO_DAMAGED") break;
-        if (result.status >= 400) throw new HubRequestError(result.status, data.code ?? "", data.error ?? "A photo was refused.");
+        if (result.status >= 400) throw refusal(result.status, data.code, data.error ?? "A photo was refused.");
         if (data.complete) {
           sent++;
           onProgress?.(sent, total);

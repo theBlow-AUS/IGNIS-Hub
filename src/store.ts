@@ -6,10 +6,20 @@ import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
 import { createServer, connect, type Server } from "node:net";
 import { dirname, join, resolve, sep } from "node:path";
-import { createKeyPair, fromBase64Url, keyPairFromSecret, toBase64Url, type KeyPair } from "@workspace/hub-core";
+import { createKeyPair, fromBase64Url, keyPairFromSecret, toBase64Url, type HubPolicy, type KeyPair } from "@workspace/hub-core";
+import type { Logo } from "./organisation";
 import * as schema from "./schema";
 
-export type HubSettings = { name: string; passwordSalt: string; passwordHash: string; tailscaleUrl?: string };
+/** `passwordHash` is absent until setup has made one; nothing connects before then. */
+export type HubSettings = {
+  name: string; passwordSalt?: string; passwordHash?: string; adminName?: string;
+  /** The address devices use from elsewhere, whichever provider gives it. */
+  tailscaleUrl?: string; policy?: HubPolicy; logo?: Logo;
+  setup?: {
+    step: number; finished?: boolean; skipped: number[]; connection?: "wifi" | "tailscale" | "cloudflare" | "vpn" | "netbird";
+    running?: { sleep?: boolean; disk?: boolean };
+  };
+};
 export type HubDatabase = ReturnType<typeof drizzle<typeof schema>>;
 export type HubStore = {
   dir: string; db: HubDatabase; key: KeyPair; settings: HubSettings;
@@ -74,13 +84,23 @@ function writeAtomically(file: string, value: string): void {
 }
 
 const hashPassword = (password: string, salt: string) => scryptSync(password, salt, 32);
+export function setPassword(settings: HubSettings, password: string): void {
+  if (password.length < 8) throw new Error("Choose an administrator password of at least 8 characters.");
+  settings.passwordSalt = toBase64Url(randomBytes(16));
+  settings.passwordHash = hashPassword(password, settings.passwordSalt).toString("base64");
+}
 export function passwordMatches(settings: HubSettings, password: string): boolean {
+  if (!settings.passwordHash || !settings.passwordSalt) return false;
   return timingSafeEqual(hashPassword(password, settings.passwordSalt), Buffer.from(settings.passwordHash, "base64"));
 }
 
-export const isInitialised = (dir: string) => existsSync(join(dir, "settings.json"));
+export function isInitialised(dir: string): boolean {
+  const file = join(dir, "settings.json");
+  return existsSync(file) && !!(JSON.parse(readFileSync(file, "utf8")) as HubSettings).passwordHash;
+}
 
-export async function openStore(dir: string, migrationsFolder: string, firstRun?: { password: string; name?: string }): Promise<HubStore> {
+/** `firstRun.password` sets a new Hub up at once; `setup` leaves that to the wizard. */
+export async function openStore(dir: string, migrationsFolder: string, firstRun?: { password?: string; name?: string; setup?: boolean }): Promise<HubStore> {
   assertOutsideRepository(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const unlock = await lockFolder(dir);
@@ -88,15 +108,14 @@ export async function openStore(dir: string, migrationsFolder: string, firstRun?
     const settingsFile = join(dir, "settings.json");
     const keyFile = join(dir, "hub.key");
     if (!existsSync(keyFile)) writeAtomically(keyFile, toBase64Url(createKeyPair().secretKey));
-    if (!existsSync(settingsFile)) {
-      if (!firstRun || firstRun.password.length < 8) throw new Error("Choose an administrator password of at least 8 characters.");
-      const passwordSalt = toBase64Url(randomBytes(16));
-      writeAtomically(settingsFile, JSON.stringify({
-        name: firstRun.name ?? "Ignis Hub", passwordSalt,
-        passwordHash: hashPassword(firstRun.password, passwordSalt).toString("base64"),
-      }));
+    const fresh = !existsSync(settingsFile);
+    const settings: HubSettings = fresh ? { name: firstRun?.name ?? "Ignis Hub" } : JSON.parse(readFileSync(settingsFile, "utf8"));
+    if (!settings.passwordHash) {
+      if (firstRun?.password) setPassword(settings, firstRun.password);
+      else if (!firstRun?.setup) throw new Error("Choose an administrator password of at least 8 characters.");
+      else settings.setup ??= { step: 1, skipped: [] };
+      writeAtomically(settingsFile, JSON.stringify(settings));
     }
-    const settings = JSON.parse(readFileSync(settingsFile, "utf8")) as HubSettings;
     const key = keyPairFromSecret(fromBase64Url(readFileSync(keyFile, "utf8").trim()));
     const client = new PGlite(join(dir, "database"));
     await client.waitReady;

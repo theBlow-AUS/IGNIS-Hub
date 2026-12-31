@@ -34,7 +34,7 @@ export async function startProcess(dataDir: string, ports: { port: number; admin
   const child = spawn(process.execPath, ["--require", join(root, "test", "record-network.cjs"), join(here, "..", "src", "main.mjs")], {
     stdio: ["ignore", "pipe", "pipe", "ipc"],
     env: {
-      ...process.env, IGNIS_HUB_DATA: dataDir, IGNIS_HUB_PASSWORD: PASSWORD,
+      ...process.env, IGNIS_HUB_DATA: dataDir, IGNIS_HUB_PASSWORD: PASSWORD, IGNIS_HUB_NO_COMMANDS: "1",
       IGNIS_HUB_PORT: String(ports.port), IGNIS_HUB_ADMIN_PORT: String(ports.adminPort),
     },
   });
@@ -65,7 +65,7 @@ export function ask<T>(child: ChildProcess, type: string): Promise<T> {
 
 export function admin(adminPort: number, path: string, options: {
   form?: Record<string, string>; password?: string | null; headers?: Record<string, string>; host?: string;
-} = {}): Promise<{ status: number; body: string }> {
+} = {}): Promise<{ status: number; body: string; location?: string }> {
   const password = options.password === undefined ? PASSWORD : options.password;
   const body = options.form && new URLSearchParams(options.form).toString();
   return new Promise((done, fail) => {
@@ -79,7 +79,7 @@ export function admin(adminPort: number, path: string, options: {
     }, (res) => {
       let text = "";
       res.on("data", (d) => { text += d; });
-      res.on("end", () => done({ status: res.statusCode!, body: text }));
+      res.on("end", () => done({ status: res.statusCode!, body: text, location: res.headers.location }));
     });
     req.on("timeout", () => req.destroy(new Error("timeout")));
     req.on("error", fail);
@@ -94,8 +94,7 @@ export function atLoopback(link: string, port: number): PairingDetails {
   return { ...parsePairingLink(link), a: [`http://127.0.0.1:${port}`], t: undefined };
 }
 
-export function device(details: PairingDetails, name: string, badge: string, fetcher: HubFetch = recordingFetch, now?: () => number) {
-  const key = createKeyPair();
+export function device(details: PairingDetails, name: string, badge: string, fetcher: HubFetch = recordingFetch, now?: () => number, key = createKeyPair()) {
   const client: HubClient = createHubClient({ device: key, hubKey: details.k, addresses: { local: details.a }, fetch: fetcher, now });
   return {
     key, client, name, badge, id: deviceIdFor(key.publicKey), publicKey: toBase64Url(key.publicKey),

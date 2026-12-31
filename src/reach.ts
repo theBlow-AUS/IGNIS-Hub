@@ -41,6 +41,7 @@ function fetchIdentity(url: URL, ip?: string): Promise<{ publicKey?: string }> {
   });
 }
 
+/** `fromOutside` looks the name up in public DNS; a VPN's private names are looked up as usual. */
 export async function checkAddress(address: string, publicKey: string, fromOutside: boolean): Promise<Reachability> {
   const result = (ok: boolean, explanation: string) => ({ address, ok, explanation });
   try {
@@ -51,16 +52,16 @@ export async function checkAddress(address: string, publicKey: string, fromOutsi
       const resolver = new Resolver({ timeout: 5000, tries: 2 });
       resolver.setServers(["1.1.1.1", "8.8.8.8"]);
       ip = (await resolver.resolve4(url.hostname).catch(() => []))[0];
-      if (!ip) return result(false, "The public name was not found. Check that Funnel is turned on; new names can take 10 minutes to appear.");
+      if (!ip) return result(false, "The public name was not found. Check that sharing is turned on and the name is spelt correctly; new names can take 10 minutes to appear.");
     }
     const identity = await fetchIdentity(url, ip);
     if (identity.publicKey !== publicKey) return result(false, "Something else is answering at this address. Point it at this Hub.");
     return result(true, fromOutside ? "Reachable from the internet." : "Answering on this computer. Check the firewall if devices cannot connect.");
   } catch (error) {
     const message = (error as Error).message;
-    return result(false, /timeout/.test(message) ? "No answer. Check that the Hub and Funnel are running."
-      : /HTTP 502/.test(message) ? "Funnel is on but cannot reach the Hub. Check the port number in the Funnel command."
+    return result(false, /timeout/.test(message) ? "No answer. Check that the Hub and the tunnel, VPN or Funnel are running."
+      : /HTTP 502/.test(message) ? "The address works but cannot reach the Hub. Check that it points at the device port."
       : /cert|TLS|SSL/i.test(message) ? "The secure certificate is not ready or not valid. Wait a few minutes and check again."
-      : "Could not connect. Check the address, that Funnel is on, and the internet connection.");
+      : "Could not connect. Check the address, that sharing or the VPN is on, and the internet connection.");
   }
 }

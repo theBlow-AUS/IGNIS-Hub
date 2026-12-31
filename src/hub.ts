@@ -1,11 +1,13 @@
 /** Starts the device listener and the loopback-only administrator page. */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { eq, lt } from "drizzle-orm";
 import {
   CLOCK_WINDOW_MS, DEFAULT_ADMIN_PORT, DEFAULT_PORT, HUB_PATH, openRequest, sealResponse, toBase64Url,
 } from "@workspace/hub-core";
-import { createAdmin } from "./admin";
+import { createAdmin, type SetupSession } from "./admin";
+import { installedTools, type Platform, type Tools } from "./providers";
 import { createApi, type HubReply } from "./api";
 import { photoStore } from "./files";
 import { hubSeenRequestsTable } from "./schema";
@@ -17,7 +19,15 @@ const UNAPPROVED_MAX_BODY = 16 * 1024;
 
 export type HubOptions = {
   dataDir: string; migrationsFolder: string; password?: string; name?: string;
+  /** The Hub's own pages: style, fonts and logo. Beside the migrations unless given. */
+  assetsFolder?: string;
   port?: number; adminPort?: number; host?: string;
+  /** Run the setup wizard if there is no password yet, opened with this one-time token. */
+  setup?: SetupSession;
+  /** Programs the administrator's buttons may run. Those installed, unless given. */
+  tools?: Tools; platform?: Platform;
+  /** Start again with another data folder, before setup has a password. */
+  moveTo?: (dataDir: string) => void;
 };
 
 /**
@@ -46,7 +56,7 @@ const listen = (server: Server, port: number, host: string) => new Promise<numbe
 
 export async function startHub(options: HubOptions) {
   const store = await openStore(options.dataDir, options.migrationsFolder,
-    options.password ? { password: options.password, name: options.name } : undefined);
+    { password: options.password, name: options.name, setup: !!options.setup });
   const photos = photoStore(store.dir);
   const api = createApi(store, photos);
   const publicKey = toBase64Url(store.key.publicKey);
@@ -66,6 +76,8 @@ export async function startHub(options: HubOptions) {
   async function serve(req: IncomingMessage, res: ServerResponse): Promise<unknown> {
     const plain = (status: number, value: unknown) =>
       res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(value));
+    // Devices cannot connect until setup has a password.
+    if (!store.settings.passwordHash) return plain(503, { error: "This Hub is not set up yet." });
     if (req.method === "GET" && req.url === `${HUB_PATH}/identity`) return plain(200, { name: store.settings.name, publicKey });
     if (req.method !== "POST" || req.url !== HUB_PATH) return plain(404, { error: "Not found" });
     let opened: ReturnType<typeof openRequest>;
@@ -98,7 +110,11 @@ export async function startHub(options: HubOptions) {
     serve(req, res).catch(() => { if (!res.headersSent) res.writeHead(500); res.end(); });
   });
   server.requestTimeout = 120_000;
-  const admin = createAdmin(store, photos, { adminPort: () => adminPort, devicePort: () => port });
+  const platform = options.platform ?? (process.platform === "darwin" || process.platform === "win32" ? process.platform : "linux");
+  const admin = createAdmin(store, photos, {
+    adminPort: () => adminPort, devicePort: () => port, assetsFolder: options.assetsFolder ?? join(options.migrationsFolder, "..", "assets"),
+    setup: options.setup, platform, tools: options.tools ?? installedTools(platform), moveTo: options.moveTo,
+  });
   try {
     port = await listen(server, options.port ?? DEFAULT_PORT, options.host ?? "0.0.0.0");
     adminPort = await listen(admin.server, options.adminPort ?? DEFAULT_ADMIN_PORT, "127.0.0.1");

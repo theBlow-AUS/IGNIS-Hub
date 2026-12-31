@@ -1,5 +1,5 @@
 /** Tables only the Hub needs. Case data itself uses the shared schema in lib/db. */
-import { bigint, pgTable, serial, text, unique } from "drizzle-orm/pg-core";
+import { bigint, boolean, integer, pgTable, serial, text, unique } from "drizzle-orm/pg-core";
 
 export * from "../lib/db/src/schema/collaboration";
 
@@ -12,6 +12,8 @@ export const hubDevicesTable = pgTable("hub_devices", {
   status: text("status").notNull(), // pending | approved | removed
   createdAt: bigint("created_at", { mode: "number" }).notNull(),
   lastSeenAt: bigint("last_seen_at", { mode: "number" }).notNull(),
+  /** "invite" if a team invite approved it with nobody looking. */
+  approvedBy: text("approved_by").notNull().default("admin"),
 });
 
 /** Membership is by device key, never by a typed name or badge number. */
@@ -28,7 +30,33 @@ export const hubMembersTable = pgTable("hub_members", {
 export const hubSetupCodesTable = pgTable("hub_setup_codes", {
   digest: text("digest").primaryKey(),
   expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
-  usedBy: text("used_by"),
+  usedBy: text("used_by"), // one-device codes only
+  kind: text("kind").notNull().default("one"), // one | team
+  label: text("label").notNull().default(""),
+  maxDevices: integer("max_devices"),
+  autoApprove: boolean("auto_approve").notNull().default(false),
+  createdAt: bigint("created_at", { mode: "number" }).notNull().default(0),
+  cancelledAt: bigint("cancelled_at", { mode: "number" }),
+});
+
+/** Which devices used which invite or join code; once each. */
+export const hubCodeUsesTable = pgTable("hub_code_uses", {
+  id: serial("id").primaryKey(),
+  digest: text("digest").notNull(),
+  deviceId: text("device_id").notNull(),
+  usedAt: bigint("used_at", { mode: "number" }).notNull(),
+}, (table) => [unique("hub_code_uses_once").on(table.digest, table.deviceId)]);
+
+/**
+ * The Hub's own lifetime and kind for a join code. A code with no row here was
+ * made by an earlier Hub: one person, 72 hours.
+ */
+export const hubJoinCodesTable = pgTable("hub_join_codes", {
+  digest: text("digest").primaryKey(),
+  caseId: text("case_id").notNull(),
+  kind: text("kind").notNull(), // one | group
+  expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
+  cancelledAt: bigint("cancelled_at", { mode: "number" }),
 });
 
 export const hubSeenRequestsTable = pgTable("hub_seen_requests", {

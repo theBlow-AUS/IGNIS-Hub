@@ -6,6 +6,19 @@ export const DEFAULT_PORT = 8787;
 export const DEFAULT_ADMIN_PORT = 8788;
 export const SETUP_CODE_TTL_MS = 10 * 60 * 1000;
 export const JOIN_CODE_TTL_MS = 72 * 60 * 60 * 1000;
+/** The lifetimes offered for invites and join codes. The Hub refuses any other. */
+export const LIFETIME_HOURS = [6, 12, 24, 72, 168, 336, 504] as const;
+export const DEFAULT_CODE_HOURS = 72;
+export const lifetimeLabel = (hours: number) => (hours <= 24 ? `${hours} hours` : `${hours / 24} days`);
+export type CodeKind = "one" | "group";
+/** What the Hub administrator allows. */
+export type HubPolicy = { groupCodes: boolean; maxGroupHours: number; leadApproval: boolean };
+export const DEFAULT_POLICY: HubPolicy = { groupCodes: true, maxGroupHours: 504, leadApproval: true };
+/** A join code as the case lead sees it. `id` is not the code and cannot be used as one. */
+export type CaseCode = {
+  id: string; kind: CodeKind; role: "assisting" | "view_only"; createdAt: number; expiresAt: number;
+  state: "open" | "expired" | "cancelled" | "used"; joined: number; waiting: number;
+};
 /** Small enough that a dropped connection costs little. */
 export const CHUNK_BYTES = 256 * 1024;
 export const MAX_PHOTO_BYTES = 40 * 1024 * 1024;
