@@ -139,3 +139,14 @@ path), and is skipped if there is none. Provider programs are stand-ins.
 app's copies. This repository is a copy taken from the Ignis SE project, where
 the tests that run the app's own code against the Hub and the tool that generates
 `migrations/` are kept.
+
+## Licence
+
+Copyright (C) 2026 Angus Bullough
+
+Ignis Hub, including the packages in `lib/`, is free software under the GNU Affero
+General Public License, version 3 only. You may use, share and change it. If you
+share a changed version, or let others use one over a network, you must offer them
+its source under the same licence. It comes with no warranty. See
+[LICENSE](LICENSE). The Inter font has its own licence:
+[assets/LICENSE-Inter.txt](assets/LICENSE-Inter.txt).
