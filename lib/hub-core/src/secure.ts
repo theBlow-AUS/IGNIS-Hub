@@ -27,7 +27,11 @@ export type RequestHeader = {
   v: number; dir: "req"; id: string; ts: number; method: string; path: string;
   headers?: Record<string, string>;
 };
-export type ResponseHeader = { v: number; dir: "res"; id: string; ts: number; status: number };
+export type ResponseHeader = {
+  v: number; dir: "res"; id: string; ts: number; status: number;
+  /** Optional, sealed updates; older clients safely ignore this field. */
+  addresses?: unknown;
+};
 
 export class SecureMessageError extends Error {
   override readonly name = "SecureMessageError";
@@ -98,5 +102,5 @@ export function openResponse(device: KeyPair, hubKey: Uint8Array, wire: Uint8Arr
   if (!plain) throw new SecureMessageError("The reply was not made with this Hub's key");
   const { header, body } = unpack<ResponseHeader>(plain);
   if (header.dir !== "res" || header.id !== requestId) throw new SecureMessageError("The reply belongs to another request");
-  return { status: header.status, body };
+  return { status: header.status, body, ...(header.addresses !== undefined ? { addresses: header.addresses } : {}) };
 }

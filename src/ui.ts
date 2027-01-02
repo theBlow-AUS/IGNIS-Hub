@@ -1,4 +1,5 @@
 /** The pieces every Hub page is made of. No inline script or style; nothing from the internet. */
+import { version } from "../package.json";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -29,7 +30,7 @@ export function layout(frame: Frame, title: string, content: string): string {
 <title>${escape(title)} · Ignis Hub</title><link rel="stylesheet" href="/assets/hub.css"><link rel="icon" href="/assets/logo.png"><script src="/assets/hub.js" defer></script></head>
 <body><a class="skip" href="#content">Skip to content</a><header><div class="bar"><img src="/assets/logo.png" alt="Ignis">
 <div class="brand">Ignis Hub<small>${escape(frame.organisation)}</small></div>${frame.logo ? `<img src="/organisation-logo" alt="${escape(frame.organisation)} logo">` : ""}</div>${nav}</header>
-<main id="content"><h1>${escape(title)}</h1>${content}</main></body></html>`;
+<main id="content"><h1>${escape(title)}</h1>${content}<footer><small>Ignis Hub v${escape(version)} · AGPL-3.0-only · <a rel="noreferrer" href="https://github.com/theBlow-AUS/IGNIS-Hub">Source code</a></small></footer></main></body></html>`;
 }
 
 export const section = (title: string, content: string) => `<section>${title ? `<h2>${escape(title)}</h2>` : ""}${content}</section>`;

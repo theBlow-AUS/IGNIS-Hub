@@ -84,7 +84,11 @@ test("pages use only the Hub's own files, with a strict policy", async () => {
     assert.match(csp, /img-src 'self';/);
     assert.ok(!/unsafe|https?:/.test(csp), csp);
     assert.ok(!/ style="| on[a-z]+="|<style|<script>/.test(html), `${path} has inline style or script`);
-    for (const found of html.matchAll(/(?:src|href)="([^"]*)"/g)) assert.match(found[1], /^[/#]/, `${path}: ${found[1]}`);
+    // The source is a deliberate outbound navigation, never a resource.
+    const source = '<a rel="noreferrer" href="https://github.com/theBlow-AUS/IGNIS-Hub">Source code</a>';
+    assert.ok(html.includes(source));
+    assert.match(html, /Ignis Hub v\d+\.\d+\.\d+ · AGPL-3.0-only/);
+    for (const found of html.replace(source, "").matchAll(/(?:src|href)="([^"]*)"/g)) assert.match(found[1], /^[/#]/, `${path}: ${found[1]}`);
     assert.match(html, /aria-current="page"/);
     assert.match(html, /North Depot/);
   }

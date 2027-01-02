@@ -7,6 +7,8 @@ share a case, including photos, without any Ignis-hosted server.
 
 ## Start
 
+New to this? Follow the step-by-step [install and setup guide](INSTALL-SETUP.md).
+
 Needs [Node.js](https://nodejs.org) 22.13 or newer and pnpm 10
 (`npm install -g pnpm@10`). Download this repository, then from its top folder:
 

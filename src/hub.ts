@@ -10,6 +10,7 @@ import { createAdmin, type SetupSession } from "./admin";
 import { installedTools, type Platform, type Tools } from "./providers";
 import { createApi, type HubReply } from "./api";
 import { photoStore } from "./files";
+import { localAddresses } from "./reach";
 import { hubSeenRequestsTable } from "./schema";
 import { openStore } from "./store";
 
@@ -102,7 +103,12 @@ export async function startHub(options: HubOptions) {
       }
     }
     const payload = result.bytes ?? new TextEncoder().encode(JSON.stringify(result.json ?? {}));
-    const sealed = sealResponse(store.key, deviceKey, { id: header.id, ts: Date.now(), status: result.status }, payload);
+    const addresses = await api.isApproved(deviceKey)
+      ? { local: localAddresses(port), internet: store.settings.tailscaleUrl ?? null }
+      : undefined;
+    const sealed = sealResponse(store.key, deviceKey, {
+      id: header.id, ts: Date.now(), status: result.status, ...(addresses && { addresses }),
+    }, payload);
     return res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" }).end(Buffer.from(sealed));
   }
 

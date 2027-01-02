@@ -66,6 +66,11 @@ export function createAdmin(store: HubStore, photos: PhotoStore, options: AdminO
       ...addresses.map((a) => checkAddress(a, publicKey, false)),
       ...(internet() ? [checkAddress(internet()!, publicKey, fromOutside())] : []),
     ]);
+    const address = internet();
+    const outside = address ? reach.find((result) => result.address === address) : undefined;
+    if (address && outside) store.settings.internetCheck = { address, at: Date.now(), reached: outside.ok };
+    else delete store.settings.internetCheck;
+    store.saveSettings();
   }
 
   const linkFor = (code: string) => pairingLink({
@@ -86,6 +91,15 @@ export function createAdmin(store: HubStore, photos: PhotoStore, options: AdminO
 
   const reachTable = () => table(["Address", "Result", ""], reach.map((r) =>
     [escape(r.address), badge(r.ok ? "ok" : "bad", r.ok ? "Reachable" : "Not reachable"), escape(r.explanation)]), "Not checked yet, or no network.");
+  const internetStatus = () => {
+    const address = internet();
+    if (!address) return `<p><strong>No internet address is set.</strong> Devices can connect only through the Hub’s local network.</p>`;
+    const previous = store.settings.internetCheck?.address === address ? store.settings.internetCheck : undefined;
+    const checked = previous
+      ? `Last check ${escape(when(previous.at))}: ${previous.reached ? "reached this Hub through the internet address." : "did not reach this Hub through the internet address."}`
+      : "The internet address has not been checked yet.";
+    return `<p><strong>Internet address is set:</strong> <code>${escape(address)}</code><br>${checked}</p>`;
+  };
 
   async function deviceRows(only?: string, approveAt = "/approve") {
     const devices = (await store.db.select().from(hubDevicesTable)).filter((d) => !only || d.status === only);
@@ -111,6 +125,7 @@ ${left.length ? section("Setup", `<p>Not done yet:</p><ul>${left.map((n) => `<li
 ${section("", `<dl class="stats"><div><dt>Devices approved</dt><dd>${count("approved")}</dd></div><div><dt>Waiting</dt><dd>${count("pending")}</dd></div>
 <div><dt>Open team invites</dt><dd>${open}</dd></div><div><dt>Cases</dt><dd>${cases.length}</dd></div>
 <div><dt>Storage used</dt><dd>${((await photos.bytesUsed()) / 1024 / 1024).toFixed(1)} MB</dd></div></dl>`)}
+${section("Internet connection", `${internetStatus()}<p><a class="button secondary" href="/connection">Check connection</a></p>`)}
 ${section("Connect a device", `<p><a class="button" href="/invites">Show a QR code</a> <a class="button secondary" href="/setup?step=1">Run setup again</a></p>`)}`);
   }
 
@@ -161,7 +176,7 @@ ${section("Case details", `<pre>${escape(JSON.stringify(found.caseSnapshot, null
   }
 
   function connectionPage() {
-    return show("/connection", "Connection", `${found.exposed ? `<p class="notice"><strong>${escape(EXPOSED_WARNING)}</strong></p>` : ""}${section("Addresses", `${reachTable()}${button("/check", "Check addresses")}`)}
+    return show("/connection", "Connection", `${found.exposed ? `<p class="notice"><strong>${escape(EXPOSED_WARNING)}</strong></p>` : ""}${section("Addresses", `${internetStatus()}${reachTable()}${button("/check", "Check addresses")}`)}
 ${section("How devices connect", `<p>${escape(CHOICES.find((c) => c.id === setup().connection)?.name ?? (internet() ? "An address from elsewhere is saved." : "Same Wi-Fi only."))}</p><p><a class="button secondary" href="/setup?step=4">Change</a></p>`)}
 ${section("Internet address", `<form method="post" action="/tailscale"><p><label for="url">HTTPS address that reaches this Hub from outside, such as a Tailscale Funnel or Cloudflare address</label>
 <input id="url" name="url" type="url" placeholder="https://name.tailnet.ts.net" value="${escape(store.settings.tailscaleUrl)}"></p><button>Save</button></form>`)}`);

@@ -38,10 +38,32 @@ export type PairingDetails = {
   n: string;
 };
 
+export type HubAddressUpdate = { local: string[]; internet?: string | null };
+
 const PAIR_PREFIX = "ignishub://pair?d=";
 
 export function pairingLink(details: PairingDetails): string {
   return PAIR_PREFIX + toBase64Url(new TextEncoder().encode(JSON.stringify(details)));
+}
+
+const address = (url: unknown, protocols: string[]) =>
+  typeof url === "string" && url.length < 200 && protocols.some((protocol) => url.startsWith(protocol));
+
+/** Validates address updates using the same limits and schemes as a pairing link. */
+export function parseHubAddressUpdate(value: unknown): HubAddressUpdate {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("This Ignis Hub address update is not valid.");
+  }
+  const update = value as Record<string, unknown>;
+  if (!Array.isArray(update.local) || update.local.length > 8
+    || !update.local.every((url) => address(url, ["http://", "https://"]))) {
+    throw new Error("This Ignis Hub address update is not valid.");
+  }
+  const hasInternet = Object.hasOwn(update, "internet");
+  if (hasInternet && update.internet !== null && !address(update.internet, ["https://"])) {
+    throw new Error("This Ignis Hub address update is not valid.");
+  }
+  return { local: [...update.local] as string[], ...(hasInternet ? { internet: update.internet as string | null } : {}) };
 }
 
 export function parsePairingLink(text: string): PairingDetails {
@@ -53,8 +75,6 @@ export function parsePairingLink(text: string): PairingDetails {
   } catch {
     throw new Error("The Ignis Hub link is incomplete. Copy the whole link and try again.");
   }
-  const address = (url: unknown, protocols: string[]) =>
-    typeof url === "string" && protocols.some((p) => url.startsWith(p)) && url.length < 200;
   if (value?.v !== 1 || typeof value.k !== "string" || fromBase64Url(value.k).length !== 32 || typeof value.c !== "string"
     || !Array.isArray(value.a) || value.a.length > 8 || !value.a.every((url) => address(url, ["http://", "https://"]))
     || (value.t !== undefined && !address(value.t, ["https://"]))) {

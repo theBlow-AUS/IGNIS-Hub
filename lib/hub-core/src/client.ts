@@ -1,6 +1,6 @@
 /** A device's side of the Hub protocol. Used by the app and by the Hub's tests. */
 import { fromBase64Url, toBase64Url } from "./encoding";
-import { CHUNK_BYTES, HUB_PATH, type PhotoFile } from "./protocol";
+import { CHUNK_BYTES, HUB_PATH, parseHubAddressUpdate, type PhotoFile } from "./protocol";
 import { openResponse, randomBytes, sealRequest, type KeyPair } from "./secure";
 
 export type HubFetch = (url: string, init?: {
@@ -31,6 +31,8 @@ export type HubClientOptions = {
   addresses: HubAddresses;
   fetch: HubFetch;
   onRoute?: (route: HubRoute | null) => void;
+  /** Called only after a reply is authenticated with the already-trusted Hub key. */
+  onAddresses?: (addresses: HubAddresses) => void | Promise<void>;
   /** The words shown for a refusal, by its code. */
   describe?: (code: string, error: string) => string;
   now?: () => number;
@@ -47,6 +49,7 @@ const ROUTE_MS = 30_000;
 export function createHubClient(options: HubClientOptions) {
   const hubKey = fromBase64Url(options.hubKey);
   const now = options.now ?? Date.now;
+  let addresses: HubAddresses = { local: [...options.addresses.local], ...(options.addresses.internet && { internet: options.addresses.internet }) };
   let chosen: { url: string; route: HubRoute; at: number } | null = null;
 
   async function timed<T>(ms: number, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -74,12 +77,12 @@ export function createHubClient(options: HubClientOptions) {
    */
   function probe(): Promise<Target> {
     const candidates: Target[] = [
-      ...options.addresses.local.map((url) => ({ url, route: "local" as const })),
-      ...(options.addresses.internet ? [{ url: options.addresses.internet, route: "internet" as const }] : []),
+      ...addresses.local.map((url) => ({ url, route: "local" as const })),
+      ...(addresses.internet ? [{ url: addresses.internet, route: "internet" as const }] : []),
     ];
     return new Promise((done, fail) => {
       let internet: Target | undefined, wrongKey = false, settled = false, patient = true;
-      let waiting = candidates.length, locals = options.addresses.local.length;
+      let waiting = candidates.length, locals = addresses.local.length;
       const finish = (target?: Target) => {
         if (settled) return;
         settled = true;
@@ -149,6 +152,23 @@ export function createHubClient(options: HubClientOptions) {
     let opened: ReturnType<typeof openResponse>;
     try { opened = openResponse(options.device, hubKey, reply, id); }
     catch { chosen = null; throw new HubKeyMismatchError(); }
+    if (opened.addresses !== undefined) {
+      try {
+        const update = parseHubAddressUpdate(opened.addresses);
+        addresses = {
+          // Loopback pairing is local to this computer; LAN discovery cannot replace it.
+          local: addresses.local.length === 1 && addresses.local[0].startsWith("http://127.0.0.1:")
+            ? addresses.local : update.local.length ? update.local : addresses.local,
+          ...(Object.hasOwn(update, "internet")
+            ? update.internet ? { internet: update.internet } : {}
+            : addresses.internet ? { internet: addresses.internet } : {}),
+        };
+        await options.onAddresses?.({ local: [...addresses.local], internet: addresses.internet });
+      } catch {
+        // A malformed update never replaces a working address. The authenticated
+        // response itself remains usable for this request.
+      }
+    }
     return { status: opened.status, bytes: opened.body };
   }
 

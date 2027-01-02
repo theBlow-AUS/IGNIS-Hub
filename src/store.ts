@@ -15,6 +15,7 @@ export type HubSettings = {
   name: string; passwordSalt?: string; passwordHash?: string; adminName?: string;
   /** The address devices use from elsewhere, whichever provider gives it. */
   tailscaleUrl?: string; policy?: HubPolicy; logo?: Logo;
+  internetCheck?: { address: string; at: number; reached: boolean };
   setup?: {
     step: number; finished?: boolean; skipped: number[]; connection?: "wifi" | "tailscale" | "cloudflare" | "vpn" | "netbird";
     running?: { sleep?: boolean; disk?: boolean };
